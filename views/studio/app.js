@@ -88,6 +88,9 @@ function showGuests() {
     const name = guest.name;
     row.querySelector(".avatar").textContent = Array.from(name)[0] || "人";
     row.querySelector(".guest-name").textContent = name;
+    const portrait = row.querySelector(".guest-portrait");
+    portrait.textContent = guest.portrait || "";
+    portrait.hidden = !guest.portrait;
     row.querySelector(".guest-session").textContent = guest.origin;
     const time = row.querySelector(".guest-time");
     time.dataset.expiresAt = guest.expiresAt;

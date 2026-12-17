@@ -20,6 +20,7 @@ from .companions import Companions
 from .dashboard import Dashboard
 from .personas import (
     DESIGN,
+    FIRST_LINE,
     IDLE_PLAN,
     MAIN_OPTIONAL,
     OPTIONAL,
@@ -99,9 +100,16 @@ class PersonalitySplit(Star):
         return persona
 
     async def model(
-        self, origin, system, prompt, history=None, provider_key="provider_id"
+        self,
+        origin,
+        system,
+        prompt,
+        history=None,
+        provider_key: str | None = "provider_id",
     ) -> str:
-        provider = str(self.config.get(provider_key, "") or "").strip()
+        provider = (
+            str(self.config.get(provider_key, "") or "").strip() if provider_key else ""
+        )
         async with asyncio.timeout(45):
             if not provider:
                 provider = await self.context.get_current_chat_provider_id(origin)
@@ -145,16 +153,30 @@ class PersonalitySplit(Star):
             return CHATUI_SPECIAL_DEFAULT_PERSONA_PROMPT
         return clean_text(persona.get("prompt"), 3000) if persona else ""
 
-    async def design(self, origin: str, base: str, brief: str) -> Persona:
-        request = json.dumps({"本体设定": base, "召唤需求": brief}, ensure_ascii=False)
-        reply = await self.model(origin, DESIGN, request)
+    def create_persona(self, origin: str, details: dict) -> Persona:
         deadline = time.monotonic() + 60 * self.minutes("lifetime_minutes", 25)
-        persona = Persona.from_model(reply, deadline)
+        persona = Persona.written_by_main(details, deadline)
         persona.origin = origin
         return persona
 
+    async def design(
+        self, origin: str, brief: str, previous: Persona | None = None
+    ) -> Persona:
+        base = await self.main_persona(origin)
+        request = {"召唤需求": brief or "自由发挥，找个让我有点意外的搭档。"}
+        if previous:
+            request["刚离场的角色"] = previous.name
+            request["换人"] = "另取一个名字，给新角色一个不同的看事角度和说话口吻。"
+        raw = await self.model(
+            origin,
+            f"{base}\n{DESIGN}",
+            json.dumps(request, ensure_ascii=False),
+            provider_key=None,
+        )
+        return self.create_persona(origin, object_reply(raw))
+
     async def reply(
-        self, origin: str, persona: Persona, source: str, text: str
+        self, origin: str, persona: Persona, source: str, text: str, *, first=False
     ) -> tuple[str, str]:
         prompt = {"发言者": source, "发言": text}
         if persona.heard:
@@ -166,7 +188,8 @@ class PersonalitySplit(Star):
         turn = json.dumps(prompt, ensure_ascii=False)
         reply = await self.model(
             origin,
-            f"{SPEAK}\n你的名字是{persona.name}。\n{persona.prompt}",
+            f"{SPEAK}\n你的名字是{persona.name}。\n{persona.prompt}"
+            + (f"\n{FIRST_LINE}" if first else ""),
             turn,
             persona.history,
         )
@@ -185,19 +208,33 @@ class PersonalitySplit(Star):
         persona.listen_after = time.monotonic() + 30
 
     async def interact(
-        self, origin: str, mode: str, source: str, brief: str, send: Send
+        self,
+        origin: str,
+        mode: str,
+        source: str,
+        brief: str,
+        send: Send,
+        design: dict | None = None,
     ) -> str:
         key = scope(origin)
-        persona = self.active(key)
-        created = mode == "召唤"
+        previous = persona = self.active(key)
+        created = mode in {"召唤", "换一个"}
         if created:
-            if persona:
+            if mode == "召唤" and persona:
                 return f"「{persona.name}」还在。可以请它接话，或先结束当前分身。"
-            persona = await self.design(origin, await self.main_persona(origin), brief)
+            persona = (
+                self.create_persona(origin, design)
+                if design
+                else await self.design(origin, brief, previous)
+            )
         elif persona is None:
             return "当前没有临时人格。"
         turn, spoken = await self.reply(
-            origin, persona, source, brief or "跟大家打个招呼。"
+            origin,
+            persona,
+            source,
+            brief or "搭档到了，随便聊点什么。",
+            first=created,
         )
         if created:
             self.personas[key] = persona
@@ -205,7 +242,10 @@ class PersonalitySplit(Star):
             await self.publish(key, persona, turn, spoken, send)
         except BaseException:
             if created and self.personas.get(key) is persona:
-                self.personas.pop(key)
+                if previous and previous.expires_at > time.monotonic():
+                    self.personas[key] = previous
+                else:
+                    self.personas.pop(key)
             raise
         return persona.label(spoken)
 
@@ -248,7 +288,7 @@ class PersonalitySplit(Star):
         self.personas.pop(key, None)
         return "临时人格已结束。" if job or persona else "当前没有临时人格。"
 
-    async def event_turn(self, event, mode, source, brief) -> str:
+    async def event_turn(self, event, mode, source, brief, design=None) -> str:
         origin = event.unified_msg_origin
         job = self.jobs.get(scope(origin))
         if job and job.idle and not job.task.done():
@@ -261,12 +301,12 @@ class PersonalitySplit(Star):
 
         return await self.run_job(
             scope(origin),
-            lambda: self.interact(origin, mode, source, brief, send),
+            lambda: self.interact(origin, mode, source, brief, send, design),
         )
 
     @filter.command("人格分裂", alias={"split_persona"})
     async def summon_command(self, event: AstrMessageEvent, brief: GreedyStr):
-        """召唤临时人格，也可用 状态 或 结束 管理当前分身。"""
+        """召唤临时人格，也可用 换一个、状态 或 结束 管理当前分身。"""
         if not self.enabled() or not human_event(event):
             return
         key = scope(event.unified_msg_origin)
@@ -278,13 +318,20 @@ class PersonalitySplit(Star):
             persona = self.active(key)
             if persona:
                 remaining = max(1, round((persona.expires_at - time.monotonic()) / 60))
+                portrait = f"\n{persona.portrait}" if persona.portrait else ""
                 yield event.plain_result(
-                    f"「{persona.name}」还在，剩余约 {remaining} 分钟。"
+                    f"「{persona.name}」还在，剩余约 {remaining} 分钟。{portrait}"
                 )
             else:
                 yield event.plain_result("当前没有临时人格。")
             return
-        result = await self.event_turn(event, "召唤", "用户", brief)
+        action, _, direction = brief.partition(" ")
+        result = await self.event_turn(
+            event,
+            "换一个" if action == "换一个" else "召唤",
+            "用户",
+            direction if action == "换一个" else brief,
+        )
         if not result.startswith("【临时人格·"):
             yield event.plain_result(result)
 
@@ -306,13 +353,22 @@ class PersonalitySplit(Star):
 
     @filter.llm_tool(name="temporary_persona")
     async def persona_tool(
-        self, event: AstrMessageEvent, action: str, message: str = ""
+        self,
+        event: AstrMessageEvent,
+        action: str,
+        message: str = "",
+        name: str = "",
+        persona_prompt: str = "",
+        portrait: str = "",
     ) -> str:
-        """在当前私聊或群聊召唤临时搭档，让已有搭档接话，或查看状态。确实需要不同观点、帮手或即兴互动时可以主动使用。它自己发送带署名的发言，本体继续用自己的口吻回应。
+        """你可以亲手写一个临时搭档的人格，召唤到当前私聊或群聊。用在确实有意思的时机，例如有人发起即兴段子、需要帮手或值得换个角度。搭档会独立发出署名消息。
 
         Args:
             action(string): 召唤、接话或状态。
-            message(string): 召唤时写角色方向和请它做的事，接话时写本体对它说的话。只交代当前会话里可公开的信息。
+            message(string): 此刻要对搭档说的话、要帮的小忙或想聊的话题。只传可公开的信息。
+            name(string): 召唤时为新搭档起的短名字，要好叫好记。接话和状态时留空。
+            persona_prompt(string): 召唤时由你临场写给搭档的第二人称人格提示词。写出具体偏爱、看事角度、说话方式和与你的相处方式。玩得开心也可以很安静或认真。角色设定从这段文字起步，无需套固定类型。接话和状态时留空。
+            portrait(string): 召唤时给群友看的一行角色小传，写出它好玩的地方。接话和状态时留空。
         """
         if (
             not self.enabled()
@@ -330,8 +386,17 @@ class PersonalitySplit(Star):
             return "本轮已有分身发言，请继续当前对话。"
         if action == "召唤" and persona:
             return f"「{persona.name}」还在，可调用接话。"
-        event.set_extra("personality_split_spoke", True)
-        return await self.event_turn(event, action, "本体", clean_text(message, 1200))
+        design = None
+        if action == "召唤" and (name or persona_prompt):
+            if not clean_text(name, 24) or not clean_text(persona_prompt, 2400):
+                return "请一起填写搭档的名字和你为它写的人格提示词。"
+            design = {"name": name, "persona": persona_prompt, "portrait": portrait}
+        result = await self.event_turn(
+            event, action, "本体", clean_text(message, 1200), design
+        )
+        if result.startswith("【临时人格·"):
+            event.set_extra("personality_split_spoke", True)
+        return result
 
     def idle_targets(self) -> dict[str, str]:
         targets = {}
@@ -511,11 +576,13 @@ class PersonalitySplit(Star):
             and await SessionPluginManager.is_plugin_enabled_for_session(origin, PLUGIN)
         )
 
-    async def choose_line(self, origin, persona, prompt):
+    async def choose_line(self, origin, persona, prompt, *, first=False):
         turn = json.dumps(prompt, ensure_ascii=False)
         raw = await self.model(
             origin,
-            f"{SPEAK}\n{persona.name}\n{persona.prompt}\n{OPTIONAL}",
+            f"{SPEAK}\n你的名字是{persona.name}。\n{persona.prompt}"
+            + (f"\n{FIRST_LINE}" if first else "")
+            + f"\n{OPTIONAL}",
             turn,
             persona.history,
         )
@@ -561,9 +628,7 @@ class PersonalitySplit(Star):
                 topic = clean_text(plan.get("topic"), 500)
                 if not topic:
                     return ""
-                persona = await self.design(
-                    origin, base, clean_text(plan.get("brief"), 800)
-                )
+                persona = self.create_persona(origin, plan)
                 persona.topic = topic
             turn, text = await self.choose_line(
                 origin,
@@ -575,6 +640,7 @@ class PersonalitySplit(Star):
                     "话题线索": persona.topic,
                     "最近聊天": list(persona.heard),
                 },
+                first=created,
             )
             if (
                 not text

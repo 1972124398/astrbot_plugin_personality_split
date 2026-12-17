@@ -52,6 +52,7 @@ class Dashboard:
                     {
                         "id": persona.id,
                         "name": persona.name,
+                        "portrait": persona.portrait,
                         "origin": persona.origin,
                         "seconds": max(0, round(persona.expires_at - now)),
                     }

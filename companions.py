@@ -119,7 +119,7 @@ class Companions:
     @staticmethod
     def sent(lease: IdleLease, origin: str, line: str) -> None:
         if lease.link:
-            lease.link.sent(origin, line)
+            lease.link.sent(origin, line, kind="personality_split")
 
     @staticmethod
     def release(lease: IdleLease) -> None:

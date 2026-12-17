@@ -89,9 +89,9 @@ function showGuests() {
     row.querySelector(".avatar").textContent = Array.from(name)[0] || "人";
     row.querySelector(".guest-name").textContent = name;
     row.querySelector(".guest-session").textContent = guest.origin;
-    const minutes = Math.ceil(guest.seconds / 60);
-    row.querySelector(".guest-time").textContent = guest.seconds < 60
-      ? "即将离开" : "约 " + minutes + " 分钟后离开";
+    const time = row.querySelector(".guest-time");
+    time.dataset.expiresAt = guest.expiresAt;
+    updateTime(time);
     const add = row.querySelector(".add-guest");
     add.hidden = targets.includes(guest.origin);
     add.disabled = writing;
@@ -114,6 +114,12 @@ function showGuests() {
   }));
 }
 
+function updateTime(element) {
+  const milliseconds = Number(element.dataset.expiresAt) - Date.now();
+  element.textContent = milliseconds < 60000
+    ? "即将离开" : "约 " + Math.ceil(milliseconds / 60000) + " 分钟后离开";
+}
+
 function showLinks(links, enabled) {
   for (const row of document.querySelectorAll("[data-link]")) {
     const status = row.querySelector(".link-status");
@@ -131,12 +137,14 @@ function setProvider(field, providers, selected) {
   field.value = selected;
 }
 
-async function load() {
+async function load(background = false) {
   if (refresh.disabled || writing) return;
   refresh.disabled = true;
   try {
     const state = await bridge.apiGet("state");
-    guests = state.active;
+    guests = state.active.map((guest) => ({
+      ...guest, expiresAt: Date.now() + guest.seconds * 1000,
+    }));
     if (!dirty) {
       targets = state.settings.idle_targets;
       for (const [name, value] of Object.entries(state.settings)) {
@@ -154,7 +162,7 @@ async function load() {
   } catch (error) {
     guestList.setAttribute("aria-busy", "false");
     if (!loaded) guestList.querySelector(".empty").textContent = "暂时无法读取分身状态。";
-    notify(error.message || "读取失败，请刷新重试。", true);
+    if (!background) notify(error.message || "读取失败，请刷新重试。", true);
   } finally {
     refresh.disabled = false;
     updateButtons();
@@ -202,6 +210,17 @@ form.addEventListener("submit", async (event) => {
 if (bridge) {
   await bridge.ready();
   await load();
+  window.setInterval(() => {
+    const active = guests.filter((guest) => guest.expiresAt > Date.now());
+    if (active.length !== guests.length) {
+      guests = active;
+      showGuests();
+    }
+    document.querySelectorAll(".guest-time").forEach(updateTime);
+  }, 1000);
+  window.setInterval(() => {
+    if (!document.hidden && !guestList.contains(document.activeElement)) void load(true);
+  }, 15000);
 } else {
   guestList.setAttribute("aria-busy", "false");
   guestList.querySelector(".empty").textContent = "请在 AstrBot 插件页面打开分身小屋。";

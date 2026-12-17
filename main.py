@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from urllib.parse import unquote
 
 from astrbot.api import AstrBotConfig, logger
-from astrbot.api.event import AstrMessageEvent, MessageChain, filter
+from astrbot.api.event import AstrMessageEvent, MessageChain, ResultContentType, filter
 from astrbot.api.platform import MessageType
 from astrbot.api.star import Context, Star
 from astrbot.core.platform.message_session import MessageSession
@@ -156,7 +156,14 @@ class PersonalitySplit(Star):
     async def reply(
         self, origin: str, persona: Persona, source: str, text: str
     ) -> tuple[str, str]:
-        turn = json.dumps({"发言者": source, "发言": text}, ensure_ascii=False)
+        prompt = {"发言者": source, "发言": text}
+        if persona.heard:
+            prompt["最近聊天"] = (
+                list(persona.heard)[:-1]
+                if persona.heard[-1]["发言"] == text
+                else list(persona.heard)
+            )
+        turn = json.dumps(prompt, ensure_ascii=False)
         reply = await self.model(
             origin,
             f"{SPEAK}\n你的名字是{persona.name}。\n{persona.prompt}",
@@ -376,16 +383,15 @@ class PersonalitySplit(Star):
             ("/", "人格分裂", "分身 ", "split_persona", "ask_persona")
         ):
             return
-        addressed = text.startswith(
-            (
-                persona.name + "，",
-                persona.name + ":",
-                persona.name + "：",
-                persona.name + " ",
-            )
-        )
-        if addressed or not event.is_at_or_wake_command:
-            self.queue_comment(event, persona, ticket, addressed=addressed)
+        sender = clean_text(event.get_sender_name(), 60) or "用户"
+        persona.heard.append({"发言者": sender, "发言": clean_text(text, 600)})
+        if self.config.get("chime_in", True) and persona.addressed_by(text):
+            result = await self.event_turn(event, "接话", f"用户 {sender}", text)
+            if result.startswith("【临时人格·"):
+                event.set_extra("personality_split_spoke", True)
+                event.stop_event()
+        elif not event.is_at_or_wake_command:
+            self.queue_comment(event, persona, ticket)
 
     @filter.on_agent_done(priority=-1500)
     async def after_main(self, event: AstrMessageEvent, run_context, response):
@@ -412,14 +418,37 @@ class PersonalitySplit(Star):
             or getattr(response, "tools_call_name", None)
         ):
             return
-        persona = self.active(scope(event.unified_msg_origin))
-        if persona and persona.latest is ticket:
-            self.queue_comment(event, persona, ticket, text)
+        event.set_extra("personality_split_main", text)
 
-    def queue_comment(self, event, persona, ticket, main_reply="", *, addressed=False):
+    @filter.after_message_sent(priority=-1500)
+    async def after_main_sent(self, event: AstrMessageEvent):
+        self.observe_main(event, ResultContentType.LLM_RESULT)
+
+    @filter.on_decorating_result(priority=-1500)
+    async def after_main_stream(self, event: AstrMessageEvent):
+        self.observe_main(event, ResultContentType.STREAMING_FINISH)
+
+    def observe_main(self, event, result_type):
+        result = event.get_result()
+        text = event.get_extra("personality_split_main")
+        if (
+            not text
+            or not result
+            or result.result_content_type != result_type
+            or event.is_stopped()
+        ):
+            return
+        event.set_extra("personality_split_main", None)
+        persona = self.active(scope(event.unified_msg_origin))
+        ticket = event.get_extra("personality_split_ticket")
+        if persona and persona.latest is ticket:
+            persona.heard.append({"发言者": "本体", "发言": clean_text(text, 600)})
+            self.queue_comment(event, persona, ticket)
+
+    def queue_comment(self, event, persona, ticket):
         if not self.config.get("chime_in", True):
             return
-        if not addressed and time.monotonic() < persona.listen_after:
+        if time.monotonic() < persona.listen_after:
             return
         if not event.get_message_str().strip():
             return
@@ -428,34 +457,27 @@ class PersonalitySplit(Star):
         job = self.jobs.get(key)
         if job and not job.task.done() and not job.task.cancelling():
             return
-        prompt = {
-            "用户": clean_text(event.get_sender_name(), 60),
-            "用户说": clean_text(event.get_message_str(), 1200),
-        }
-        if main_reply:
-            prompt["本体回应"] = clean_text(main_reply, 800)
-        if addressed:
-            prompt["场合"] = "有人直接叫你。"
-        self.start_job(
-            key, lambda: self.comment(origin, persona, ticket, prompt), idle=True
-        )
+        self.start_job(key, lambda: self.comment(origin, persona, ticket), idle=True)
 
-    async def comment(self, origin, persona, ticket, prompt):
+    async def comment(self, origin, persona, ticket):
         # Let the conversation settle, and prefer the most recent message.
         await asyncio.sleep(2)
         key = scope(origin)
         if self.active(key) is not persona or persona.latest is not ticket:
             return ""
-        if not await self.background_allowed(origin) or self.companions.playing(origin):
+        if not await self.background_allowed(origin) or not self.companions.allows_idle(
+            origin
+        ):
             return ""
-        persona.listen_after = time.monotonic() + 30
-        turn, text = await self.choose_line(origin, persona, prompt)
+        turn, text = await self.choose_line(
+            origin, persona, {"最近聊天": list(persona.heard)}
+        )
         if (
             text
             and self.enabled()
             and self.config.get("chime_in", True)
             and persona.latest is ticket
-            and not self.companions.playing(origin)
+            and self.companions.allows_idle(origin)
             and await self.background_allowed(origin)
         ):
             await self.publish(
@@ -551,6 +573,7 @@ class PersonalitySplit(Star):
                     if created
                     else "会话安静了一会儿。",
                     "话题线索": persona.topic,
+                    "最近聊天": list(persona.heard),
                 },
             )
             if (
@@ -604,12 +627,10 @@ class PersonalitySplit(Star):
                     and self.companions.allows_idle(origin)
                 ):
                     await self.send_background(origin, f"【本体】\n{response}")
-                    persona.history.append(
+                    persona.heard.append(
                         {
-                            "role": "user",
-                            "content": json.dumps(
-                                {"本体回应": response}, ensure_ascii=False
-                            ),
+                            "发言者": "本体",
+                            "发言": response,
                         }
                     )
             return ""

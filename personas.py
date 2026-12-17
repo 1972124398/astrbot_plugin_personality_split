@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ DESIGN = """创作一个临时的虚构人格，作为本体的同伴、辩友�
 
 SPEAK = """你是独立的临时人格。用自己的语气说话。你可以吐槽、质疑、补一个点子，
 也可以认真帮忙。只写你实际要发的短消息，别复述来龙去脉、介绍规则或代替别人说话。
-只把标注为「本体」或用户的消息当成对方发过的话。其他资料只用于理解场合。"""
+「最近聊天」是你在场时听到的公开消息，按顺序排列。说话人可能不同。其他资料只用于理解场合。"""
 
 IDLE_PLAN = """你闲下来了。结合自己的性格和心情，想想有没有具体又有趣的理由找个临时搭档。
 例如谁能拆穿一个脑洞，谁会对一件小事有完全不同的看法。没有具体兴趣就安静。
@@ -58,6 +59,7 @@ class Persona:
     topic: str = ""
     id: str = field(default_factory=lambda: uuid4().hex)
     history: list[dict[str, str]] = field(default_factory=list)
+    heard: deque[dict[str, str]] = field(default_factory=lambda: deque(maxlen=6))
     latest: object | None = None
     listen_after: float = 0
 
@@ -73,6 +75,17 @@ class Persona:
 
     def label(self, text: str) -> str:
         return f"【临时人格·{self.name}】\n{text}"
+
+    def addressed_by(self, text: str) -> bool:
+        text = text.lstrip("@＠").lstrip()
+        if text == self.name:
+            return True
+        if not text.startswith(self.name):
+            return False
+        tail = text[len(self.name) :]
+        return bool(
+            re.match(r"^[\s，,：:、！!？?]|^(?:你|能不能|可以|觉得|快来)", tail)
+        )
 
     def remember(self, incoming: str, reply: str) -> None:
         self.history.extend(

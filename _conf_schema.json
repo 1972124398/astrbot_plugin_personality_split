@@ -1,0 +1,55 @@
+{
+  "enabled": {
+    "description": "启用人格分裂",
+    "type": "bool",
+    "default": true
+  },
+  "chat_tools": {
+    "description": "允许本体主动召唤临时搭档",
+    "type": "bool",
+    "default": true
+  },
+  "chime_in": {
+    "description": "让在场的分身自己决定是否接话",
+    "type": "bool",
+    "default": true
+  },
+  "lifetime_minutes": {
+    "description": "分身留多久（分钟）",
+    "type": "int",
+    "default": 25
+  },
+  "idle_enabled": {
+    "description": "允许在选定会话空闲时开口",
+    "type": "bool",
+    "default": true
+  },
+  "idle_targets": {
+    "description": "允许空闲开口的会话",
+    "type": "list",
+    "default": [],
+    "_special": "umo"
+  },
+  "idle_wait_minutes": {
+    "description": "空闲多久后考虑开口（分钟）",
+    "type": "int",
+    "default": 30
+  },
+  "provider_id": {
+    "description": "分身使用的模型",
+    "type": "string",
+    "default": "",
+    "_special": "select_provider"
+  },
+  "idle_provider_id": {
+    "description": "本体空闲时使用的模型",
+    "type": "string",
+    "default": "",
+    "_special": "select_provider"
+  },
+  "interop_enabled": {
+    "description": "允许与其他插件联动",
+    "type": "bool",
+    "default": true
+  }
+}

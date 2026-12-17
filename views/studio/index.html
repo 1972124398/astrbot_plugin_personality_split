@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>分身小屋</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main class="studio">
+    <header class="hero">
+      <div>
+        <p class="product">人格分裂</p>
+        <h1>分身小屋</h1>
+        <p>临时搭档，想说的时候就说。</p>
+      </div>
+      <div class="illustration" aria-hidden="true">
+        <span class="orbit"></span>
+        <span class="bubble bubble-main"><i></i><i></i><i></i></span>
+        <span class="bubble bubble-guest"><i></i><i></i></span>
+        <span class="spark">✦</span>
+      </div>
+    </header>
+
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <div class="layout">
+      <div class="main-column">
+        <section class="card guests" aria-labelledby="guests-title">
+          <div class="section-head">
+            <div><h2 id="guests-title">在场的分身 <span id="count" class="count"></span></h2></div>
+            <button type="button" id="refresh" class="secondary">刷新</button>
+          </div>
+          <div id="guests" class="guest-list" aria-busy="true"><p class="empty">正在查看分身…</p></div>
+          <template id="guest-template">
+            <article class="guest">
+              <span class="avatar" aria-hidden="true"></span>
+              <div>
+                <h3 class="guest-name"></h3>
+                <p class="guest-session"></p>
+                <p class="guest-time"></p>
+              </div>
+              <div class="guest-actions">
+                <button type="button" class="secondary add-guest">允许空闲发言</button>
+                <button type="button" class="plain dismiss">送别</button>
+              </div>
+            </article>
+          </template>
+        </section>
+
+        <form id="settings" class="card settings" aria-labelledby="settings-title">
+          <div class="section-head">
+            <h2 id="settings-title">聊天设置</h2>
+            <button id="save" class="primary" disabled>保存设置</button>
+          </div>
+          <fieldset id="fields" disabled>
+            <label class="toggle-row">
+              <span><strong>启用人格分裂</strong><small>群聊与私聊都可以召唤临时搭档</small></span>
+              <input name="enabled" type="checkbox" role="switch">
+            </label>
+            <label class="toggle-row">
+              <span><strong>允许本体召唤搭档</strong><small>需要帮手、点子或不同观点时，由本体决定</small></span>
+              <input name="chat_tools" type="checkbox" role="switch">
+            </label>
+            <label class="toggle-row">
+              <span><strong>让分身主动接话</strong><small>有梗可接、有话值得补充时，分身自己开口</small></span>
+              <input name="chime_in" type="checkbox" role="switch">
+            </label>
+            <label class="toggle-row">
+              <span><strong>允许空闲开口</strong><small>只在下方选定的会话，闲下来后可能聊点什么</small></span>
+              <input name="idle_enabled" type="checkbox" role="switch">
+            </label>
+            <div class="target-settings">
+              <label for="origin">空闲会话</label>
+              <div class="input-row">
+                <input id="origin" placeholder="从目标会话用 /sid 取得 UMO" autocomplete="off" spellcheck="false">
+                <button id="add" type="button" class="secondary">添加</button>
+              </div>
+              <ul class="targets" id="targets"></ul>
+            </div>
+            <div class="two-columns">
+              <label>分身留多久（分钟）<input name="lifetime_minutes" type="number" min="1" required></label>
+              <label>空闲多久后考虑开口（分钟）<input name="idle_wait_minutes" type="number" min="1" required></label>
+            </div>
+            <details>
+              <summary>模型设置</summary>
+              <div class="two-columns">
+                <label>分身使用的模型<select name="provider_id"></select></label>
+                <label>本体空闲时使用的模型<select name="idle_provider_id"></select></label>
+              </div>
+            </details>
+          </fieldset>
+        </form>
+      </div>
+
+      <aside class="side-column">
+        <section class="card links" aria-labelledby="links-title">
+          <div class="section-head"><h2 id="links-title">插件联动</h2></div>
+          <label class="toggle-row">
+            <span><strong>允许联动</strong></span>
+            <input name="interop_enabled" type="checkbox" role="switch" form="settings" disabled>
+          </label>
+          <ul id="links">
+            <li data-link="短期共享情绪"><div><strong>短期共享情绪</strong><small>本体参考当下心情</small></div><span class="link-status">—</span></li>
+            <li data-link="自娱自乐"><div><strong>自娱自乐</strong><small>协调主动开口的时机</small></div><span class="link-status">—</span></li>
+            <li data-link="陪它玩"><div><strong>陪它玩</strong><small>有人在玩就先等等</small></div><span class="link-status">—</span></li>
+            <li data-link="日常调查"><div><strong>日常调查</strong><small>空闲时参考作息</small></div><span class="link-status">—</span></li>
+          </ul>
+        </section>
+        <section class="card commands" aria-labelledby="commands-title">
+          <h2 id="commands-title">在聊天里试试</h2>
+          <dl>
+            <div><dt><code>/人格分裂 来个冷面编剧</code></dt><dd>请 AI 创造一位临时搭档</dd></div>
+            <div><dt><code>/分身 这个开头怎么样？</code></dt><dd>直接和搭档说话</dd></div>
+            <div><dt><code>/人格分裂 结束</code></dt><dd>送别当前会话里的分身</dd></div>
+          </dl>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

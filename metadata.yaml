@@ -1,0 +1,10 @@
+name: astrbot_plugin_personality_split
+display_name: 人格分裂
+desc: AI 会现场创造临时搭档。分身有独立上下文，合适时主动开口，发言带署名，到时间自然离开。
+version: 0.2.0
+author: "1972124398"
+astrbot_version: ">=4.29.4,<5"
+views:
+  - name: studio
+    title: 分身小屋
+    target: plugin_page
